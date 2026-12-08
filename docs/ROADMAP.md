@@ -6,13 +6,23 @@
 
 ## Статус
 
-- [ ] Спринт 0. Фундамент и дизайн
+- [x] Спринт 0. Фундамент и дизайн (завершён 2026-12-08)
 - [ ] Спринт 1. Манифест и git-слой
 - [ ] Спринт 2. Sync, pull, push
 - [ ] Спринт 3. Ветки фичи
 - [ ] Спринт 4. Docker: простой запуск
 - [ ] Спринт 5. Lock и офлайн-перенос (bundle)
 - [ ] Спринт 6. Стабилизация, документация, релиз MVP
+
+**Следующий шаг:** спринт 1, начать с парсинга и валидации `gir.yaml` (`internal/manifest`).
+
+### Для продолжения в новом чате
+
+- Код: репозиторий `week-book/gir`. Поведение команд и формат манифеста — `docs/spec.md` (согласована), при расхождении с роадмапом верна спецификация.
+- Эталонный workspace — проект `share`, пример в `examples/share/`.
+- Рабочий компьютер: git 2.43.0, Docker Compose v5.0.2.
+- В Gitea большинство репо `share` лежат в `portal/`, `share-wrapper` — в `module/`. Адрес Gitea не раскрывается и не коммитится: он задаётся только в `.gir/config.yaml`.
+- Открытый вопрос (нужен до спринта 4): доступен ли дома npm-реестр с `@portal/*`.
 
 ---
 
@@ -22,7 +32,7 @@
 |---|---|
 | Язык | Go, один статический бинарник (`CGO_ENABLED=0`) |
 | CLI | `cobra` (подкоманды, автодополнение) |
-| Конфиг | YAML (`yaml.v3`) |
+| Конфиг | YAML (`go.yaml.in/yaml/v3`) |
 | Git | системный `git` через `os/exec` (SSH-ключи, credential helper и прокси работают как обычно) |
 | Параллелизм | worker pool, по умолчанию 4 задачи |
 | Docker | обёртка над `docker compose` (v2) |
@@ -54,31 +64,39 @@ my-system/
 └── repos/                # клоны проектов
 ```
 
-Набросок манифеста (финализируется в спринте 0):
+Манифест (пример; все поля и правила — в `docs/spec.md`):
 
 ```yaml
 version: 1
-name: my-system
+name: share
+
+# Шаблон адреса по умолчанию (дом). {repo} — имя репозитория, {group} — его группа.
+url: "git@github.com:week-book/{repo}.git"
+
 defaults:
   branch: main
   dir: repos
+  group: portal
+
 repos:
-  backend:
-    url: git@gitea.corp:team/backend.git
-    branch: develop
-    tags: [api]
-  rest-client-wrapper:
-    url: git@gitea.corp:team/rest-client-wrapper.git
-    tags: [api]
-  frontend:
-    url: git@github.com:me/frontend.git
-    tags: [ui]
-  frontend-components:
-    url: git@github.com:me/frontend-components.git
-    tags: [ui]
+  share-api:
+    tags: [backend, service]
+  share-wrapper:
+    group: module
+    tags: [backend, lib]
+  share-app:
+    tags: [frontend, service]
+  them:
+    tags: [frontend, lib]
+  components:
+    tags: [frontend, lib]
+
 compose:
-  file: docker-compose.yml
+  files: [docker-compose.yml]
+  env_file: .env
 ```
+
+Адреса для конкретного компьютера переопределяются в локальном `.gir/config.yaml`.
 
 Набросок команд:
 
@@ -107,12 +125,12 @@ gir completion bash|zsh
 **Цель:** согласовать формат и подготовить каркас проекта.
 
 - [x] Проверить, что имя `gir` не конфликтует с командами на рабочем CentOS и в WSL (`which gir`); при конфликте выбрать другое
-- [ ] Финализировать схему манифеста (поля, значения по умолчанию, валидация, `version: 1`)
-- [ ] Написать `docs/spec.md`: поведение каждой команды, коды возврата, формат вывода
+- [x] Финализировать схему манифеста (поля, значения по умолчанию, валидация, `version: 1`)
+- [x] Написать `docs/spec.md`: поведение каждой команды, коды возврата, формат вывода
 - [x] Инициализировать Go-модуль, структуру `cmd/gir`, `internal/...`
 - [x] Создать `Makefile` (`build`, `test`, `lint`, `check`)
 - [x] Настроить `golangci-lint` (`.golangci.yml`)
-- [ ] Настроить CI: GitHub Actions и пайплайн для Gitea
+- [x] Настроить CI: GitHub Actions и пайплайн для Gitea
 - [x] Настроить pre-commit хук или `make check`
 - [x] Завести `CHANGELOG.md` и `LICENSE`
 
@@ -261,7 +279,7 @@ gir completion bash|zsh
 
 | Спринт | Плановые даты | Фактические даты | Статус | Покрытие | Замечания линтера |
 |---|---|---|---|---|---|
-| 0 | | | | | |
+| 0 | | по 2026-12-08 | завершён | ~93% (`internal/cli`) | 0 |
 | 1 | | | | | |
 | 2 | | | | | |
 | 3 | | | | | |
@@ -272,9 +290,17 @@ gir completion bash|zsh
 ### Результаты по спринтам
 
 **Спринт 0**
-- Что сделано:
-- Что не сделано / перенесено:
+- Что сделано: спецификация согласована; Go-модуль `github.com/week-book/gir`, CLI-каркас на cobra с кодами возврата и тестами; Makefile, golangci-lint, pre-commit, CI; CHANGELOG, LICENSE (MIT); `make check` и CI проходят.
+- Что не сделано / перенесено: пайплайн Gitea написан, но не проверен на раннере.
 - Решения и отклонения от плана:
+  - манифест: шаблон `url` с `{repo}` и `{group}`, переопределение в `.gir/config.yaml`; `compose.files` (список) и `env_file`;
+  - `go.yaml.in/yaml/v3` вместо заархивированной `gopkg.in/yaml.v3`;
+  - минимальная версия git — 2.30;
+  - `branch` создаёт ветку от базовой и переключается, требует `--repo`, `--tag` или `--all`;
+  - `commit` берёт только отслеживаемые файлы, новые — с `-A`;
+  - `sync` делает fast-forward текущей ветки;
+  - в bundle входит репо самого workspace; адреса remote и локальный конфиг не входят;
+  - пакеты `internal/*` создаются в своих спринтах.
 - Проблемы и уроки:
 
 **Спринт 1**
