@@ -1,0 +1,27 @@
+version: 1
+name: share
+
+# Шаблон адреса по умолчанию (дом). {repo} — имя репозитория, {group} — его группа.
+url: "git@github.com:week-book/{repo}.git"
+
+defaults:
+  branch: main
+  dir: repos
+  group: portal
+
+repos:
+  share-api:
+    tags: [backend, service]
+  share-wrapper:
+    group: module
+    tags: [backend, lib]
+  share-app:
+    tags: [frontend, service]
+  them:
+    tags: [frontend, lib]
+  components:
+    tags: [frontend, lib]
+
+compose:
+  files: [docker-compose.yml]
+  env_file: .env
