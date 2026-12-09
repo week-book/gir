@@ -24,6 +24,9 @@ type Entry struct {
 	Repo    string `json:"repo"`
 	Result  Result `json:"result"`
 	Details string `json:"details"`
+	// Output — вывод выполненной команды (gir exec); в таблице печатается
+	// блоками перед ней, в JSON — полем output.
+	Output string `json:"output,omitempty"`
 }
 
 // Summary — число результатов каждого вида.
@@ -70,8 +73,16 @@ func Line(s string) string {
 	return ""
 }
 
-// WriteTable печатает таблицу и итоговую строку.
+// WriteTable печатает вывод команд (если есть), таблицу и итоговую строку.
 func (r Report) WriteTable(w io.Writer) error {
+	for _, e := range r.Entries {
+		if out := strings.TrimRight(e.Output, "\n"); out != "" {
+			if _, err := fmt.Fprintf(w, "== %s ==\n%s\n\n", e.Repo, out); err != nil {
+				return err
+			}
+		}
+	}
+
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "REPO\tRESULT\tDETAILS")
 
