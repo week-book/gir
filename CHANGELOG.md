@@ -8,3 +8,6 @@
 
 - Каркас проекта: CLI на cobra, коды возврата, Makefile, линтер, CI.
 - Спецификация `docs/spec.md`.
+- Манифест `gir.yaml`: разбор, значения по умолчанию, проверки с файлом, строкой и полем, выбор адреса с учётом `.gir/config.yaml`.
+- Слой git (`internal/git`) и тестовые хелперы (`internal/gittest`).
+- Команды `gir init`, `gir status`, `gir doctor`; общий флаг `--timeout`.

@@ -7,6 +7,8 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
+
+	"github.com/week-book/gir/internal/git"
 )
 
 // Коды возврата, см. docs/spec.md.
@@ -47,7 +49,7 @@ func exitCode(err error) int {
 }
 
 func newRootCmd(version string) *cobra.Command {
-	return &cobra.Command{
+	root := &cobra.Command{
 		Use:           "gir",
 		Short:         "Работа с набором git-репозиториев как с единой системой",
 		Version:       version,
@@ -58,4 +60,9 @@ func newRootCmd(version string) *cobra.Command {
 			return cmd.Help()
 		},
 	}
+
+	root.PersistentFlags().Duration(flagTimeout, git.DefaultTimeout, "лимит на одну git-операцию")
+	root.AddCommand(newInitCmd(), newStatusCmd(), newDoctorCmd())
+
+	return root
 }

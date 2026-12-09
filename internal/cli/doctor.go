@@ -1,0 +1,194 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"github.com/week-book/gir/internal/git"
+	"github.com/week-book/gir/internal/manifest"
+	"github.com/week-book/gir/internal/workspace"
+)
+
+// dockerBin — исполняемый файл docker; переменная нужна тестам.
+var dockerBin = "docker"
+
+const doctorParallel = 4
+
+type checkResult string
+
+const (
+	resOK   checkResult = "ok"
+	resWarn checkResult = "warn"
+	resFail checkResult = "fail"
+)
+
+type check struct {
+	name    string
+	result  checkResult
+	details string
+}
+
+func newDoctorCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "doctor",
+		Short: "Проверить git, docker compose и доступ к remote",
+		Long: `Проверяет версию git, наличие docker compose (отсутствие — предупреждение), доступ к
+remote каждого репозитория (git ls-remote), откуда взят адрес и совпадает ли с ним origin.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			g, err := gitClient(cmd)
+			if err != nil {
+				return err
+			}
+
+			e := &env{git: g}
+
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+
+			if _, findErr := workspace.Find(cwd); findErr == nil {
+				if e, err = load(cmd); err != nil {
+					return err
+				}
+			} else if !errors.Is(findErr, workspace.ErrNotFound) {
+				return findErr
+			}
+
+			return runDoctor(cmd.Context(), cmd.OutOrStdout(), e)
+		},
+	}
+}
+
+func runDoctor(ctx context.Context, stdout io.Writer, e *env) error {
+	checks := []check{checkGit(ctx, e.git), checkDocker(ctx)}
+
+	if e.ws == nil {
+		checks = append(checks, check{"workspace", resWarn, "gir.yaml не найден: проверка репозиториев пропущена"})
+	} else {
+		checks = append(checks, checkRepos(ctx, e)...)
+	}
+
+	counts := map[checkResult]int{}
+
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "CHECK\tRESULT\tDETAILS")
+
+	for _, c := range checks {
+		counts[c.result]++
+
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", c.name, c.result, c.details)
+	}
+
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprintf(stdout, "\nok: %d, warn: %d, fail: %d\n", counts[resOK], counts[resWarn], counts[resFail])
+
+	if counts[resFail] > 0 {
+		return ErrRepoFailed
+	}
+
+	return nil
+}
+
+func checkGit(ctx context.Context, g *git.Client) check {
+	v, err := g.Version(ctx)
+
+	switch {
+	case err != nil:
+		return check{"git", resFail, "не удалось определить версию: " + firstLine(err.Error())}
+	case !v.AtLeast(git.MinVersion):
+		return check{"git", resFail, fmt.Sprintf("версия %s старше минимальной %s", v, git.MinVersion)}
+	}
+
+	return check{"git", resOK, v.String()}
+}
+
+func checkDocker(ctx context.Context) check {
+	const name = "docker compose"
+
+	if _, err := exec.LookPath(dockerBin); err != nil {
+		return check{name, resWarn, "docker не найден (нужен только для up/down)"}
+	}
+
+	out, err := exec.CommandContext(ctx, dockerBin, "compose", "version", "--short").Output() //nolint:gosec // dockerBin — константа или тестовая подмена
+	if err != nil {
+		return check{name, resWarn, "docker compose недоступен (нужен только для up/down)"}
+	}
+
+	v := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
+
+	major, _, _ := strings.Cut(v, ".")
+	if n, convErr := strconv.Atoi(major); convErr != nil || n < 2 {
+		return check{name, resWarn, fmt.Sprintf("версия %q: нужен compose v2 или новее", v)}
+	}
+
+	return check{name, resOK, v}
+}
+
+func checkRepos(ctx context.Context, e *env) []check {
+	out := make([]check, len(e.repos))
+	sem := make(chan struct{}, doctorParallel)
+
+	var wg sync.WaitGroup
+
+	for i, r := range e.repos {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			sem <- struct{}{}
+
+			defer func() { <-sem }()
+
+			out[i] = checkRepo(ctx, e, r)
+		}()
+	}
+
+	wg.Wait()
+
+	return out
+}
+
+func checkRepo(ctx context.Context, e *env, r manifest.ResolvedRepo) check {
+	c := check{name: r.Name, result: resOK, details: "доступен; адрес: " + string(r.Source)}
+
+	if err := e.git.LsRemote(ctx, r.Address); err != nil {
+		c.result = resFail
+		c.details = firstLine(err.Error()) + "; адрес: " + string(r.Source)
+
+		return c
+	}
+
+	dir := e.dir(r.Repo)
+	if !e.git.IsRepo(ctx, dir) {
+		return c
+	}
+
+	origin, err := e.git.RemoteURL(ctx, dir, "origin")
+
+	switch {
+	case err != nil:
+		c.result = resWarn
+		c.details += "; у клона нет origin"
+	case origin != r.Address:
+		c.result = resWarn
+		c.details += fmt.Sprintf("; origin (%s) не совпадает с ожидаемым (%s)", origin, r.Address)
+	}
+
+	return c
+}
