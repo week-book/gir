@@ -15,7 +15,7 @@ import (
 )
 
 func newStatusCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Показать ветку, ahead/behind и изменения по всем репозиториям",
 		Long: `Показывает по каждому репозиторию workspace текущую ветку (или SHA при detached HEAD),
@@ -27,9 +27,17 @@ func newStatusCmd() *cobra.Command {
 				return err
 			}
 
+			if e.m.Repos, err = selectRepos(cmd, e.m.Repos, plainRepo); err != nil {
+				return err
+			}
+
 			return runStatus(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), e)
 		},
 	}
+
+	addSelectFlags(cmd)
+
+	return cmd
 }
 
 type statusRow struct {

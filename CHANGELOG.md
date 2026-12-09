@@ -11,3 +11,5 @@
 - Манифест `gir.yaml`: разбор, значения по умолчанию, проверки с файлом, строкой и полем, выбор адреса с учётом `.gir/config.yaml`.
 - Слой git (`internal/git`) и тестовые хелперы (`internal/gittest`).
 - Команды `gir init`, `gir status`, `gir doctor`; общий флаг `--timeout`.
+- Команды `gir sync`, `gir pull`, `gir fetch`, `gir push`; фильтры `--repo` и `--tag`, флаги `--jobs`, `--dry-run`, `--yes`, `--json`; фильтры и `--jobs` также у `status` и `doctor`.
+- Пакеты `internal/runner` (worker pool) и `internal/report` (таблица и JSON).

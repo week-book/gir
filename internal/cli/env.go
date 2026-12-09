@@ -20,6 +20,8 @@ type env struct {
 	local *workspace.LocalConfig
 	repos []manifest.ResolvedRepo
 	git   *git.Client
+	// jobsN — параллелизм, уже вычисленный командой (см. jobs).
+	jobsN int
 }
 
 func gitClient(cmd *cobra.Command) (*git.Client, error) {

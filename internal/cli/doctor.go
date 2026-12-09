@@ -9,20 +9,18 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/week-book/gir/internal/git"
 	"github.com/week-book/gir/internal/manifest"
+	"github.com/week-book/gir/internal/runner"
 	"github.com/week-book/gir/internal/workspace"
 )
 
 // dockerBin — исполняемый файл docker; переменная нужна тестам.
 var dockerBin = "docker"
-
-const doctorParallel = 4
 
 type checkResult string
 
@@ -39,7 +37,7 @@ type check struct {
 }
 
 func newDoctorCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Проверить git, docker compose и доступ к remote",
 		Long: `Проверяет версию git, наличие docker compose (отсутствие — предупреждение), доступ к
@@ -66,9 +64,24 @@ remote каждого репозитория (git ls-remote), откуда вз�
 				return findErr
 			}
 
+			if e.ws != nil {
+				if e.repos, err = selectRepos(cmd, e.repos, resolvedRepo); err != nil {
+					return err
+				}
+
+				if e.jobsN, err = e.jobs(cmd); err != nil {
+					return err
+				}
+			}
+
 			return runDoctor(cmd.Context(), cmd.OutOrStdout(), e)
 		},
 	}
+
+	addSelectFlags(cmd)
+	cmd.Flags().IntP(flagJobs, "j", 0, "число параллельных проверок remote")
+
+	return cmd
 }
 
 func runDoctor(ctx context.Context, stdout io.Writer, e *env) error {
@@ -140,28 +153,9 @@ func checkDocker(ctx context.Context) check {
 }
 
 func checkRepos(ctx context.Context, e *env) []check {
-	out := make([]check, len(e.repos))
-	sem := make(chan struct{}, doctorParallel)
-
-	var wg sync.WaitGroup
-
-	for i, r := range e.repos {
-		wg.Add(1)
-
-		go func() {
-			defer wg.Done()
-
-			sem <- struct{}{}
-
-			defer func() { <-sem }()
-
-			out[i] = checkRepo(ctx, e, r)
-		}()
-	}
-
-	wg.Wait()
-
-	return out
+	return runner.Map(ctx, e.jobsN, e.repos, func(ctx context.Context, r manifest.ResolvedRepo) check {
+		return checkRepo(ctx, e, r)
+	})
 }
 
 func checkRepo(ctx context.Context, e *env, r manifest.ResolvedRepo) check {

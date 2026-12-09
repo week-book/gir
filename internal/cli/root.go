@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -23,8 +24,14 @@ var ErrRepoFailed = errors.New("операция завершилась ошиб
 
 // Run выполняет команду и возвращает код возврата процесса.
 func Run(version string, args []string, stdout, stderr io.Writer) int {
+	return RunIn(version, args, os.Stdin, stdout, stderr)
+}
+
+// RunIn — как Run, но со своим стандартным вводом (для подтверждений).
+func RunIn(version string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cmd := newRootCmd(version)
 	cmd.SetArgs(args)
+	cmd.SetIn(stdin)
 	cmd.SetOut(stdout)
 	cmd.SetErr(stderr)
 
@@ -62,7 +69,7 @@ func newRootCmd(version string) *cobra.Command {
 	}
 
 	root.PersistentFlags().Duration(flagTimeout, git.DefaultTimeout, "лимит на одну git-операцию")
-	root.AddCommand(newInitCmd(), newStatusCmd(), newDoctorCmd())
+	root.AddCommand(newInitCmd(), newStatusCmd(), newDoctorCmd(), newSyncCmd(), newPullCmd(), newFetchCmd(), newPushCmd())
 
 	return root
 }
