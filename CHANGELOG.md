@@ -14,3 +14,8 @@
 - Команды `gir sync`, `gir pull`, `gir fetch`, `gir push`; фильтры `--repo` и `--tag`, флаги `--jobs`, `--dry-run`, `--yes`, `--json`; фильтры и `--jobs` также у `status` и `doctor`.
 - Пакеты `internal/runner` (worker pool) и `internal/report` (таблица и JSON).
 - Ветки фичи: команды `gir branch`, `gir checkout` (`--base`), `gir commit` (`-m`, `-A`), `gir exec -- <команда>`; в отчёте `exec` — вывод команд (поле `output` в `--json`).
+- Docker: команды `gir up` (`--build -d`), `gir down` (`--volumes` с подтверждением), `gir ps`, `gir logs` (`-f`, `--tail`); предпроверки (compose-файлы, клонированные репо, Dockerfile, docker и демон), `.env` из `.env.example`; пакет `internal/compose`.
+- `gir init --compose`: генерация `docker-compose.yml` и `.env.example` для репо с Dockerfile (порты из `EXPOSE`).
+- `gir doctor`: строки `docker daemon` и `compose`.
+- Документ `docs/artifacts.md`: закрытые npm/Maven-библиотеки в образах и сборка артефактов без доступа к реестрам.
+- Интеграционный тест `up`/`down` на настоящем docker (`make test-docker`, build-тег `docker`).

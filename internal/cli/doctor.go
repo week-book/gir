@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/week-book/gir/internal/compose"
 	"github.com/week-book/gir/internal/git"
 	"github.com/week-book/gir/internal/manifest"
 	"github.com/week-book/gir/internal/runner"
@@ -85,11 +86,17 @@ remote каждого репозитория (git ls-remote), откуда вз�
 }
 
 func runDoctor(ctx context.Context, stdout io.Writer, e *env) error {
-	checks := []check{checkGit(ctx, e.git), checkDocker(ctx)}
+	dc := checkDocker(ctx)
+	checks := []check{checkGit(ctx, e.git), dc}
+
+	if dc.result == resOK {
+		checks = append(checks, checkDockerDaemon(ctx))
+	}
 
 	if e.ws == nil {
 		checks = append(checks, check{"workspace", resWarn, "gir.yaml не найден: проверка репозиториев пропущена"})
 	} else {
+		checks = append(checks, checkCompose(e))
 		checks = append(checks, checkRepos(ctx, e)...)
 	}
 
@@ -150,6 +157,59 @@ func checkDocker(ctx context.Context) check {
 	}
 
 	return check{name, resOK, v}
+}
+
+func checkDockerDaemon(ctx context.Context) check {
+	const name = "docker daemon"
+
+	v, err := compose.ServerVersion(ctx, dockerBin)
+	if err != nil {
+		return check{name, resWarn, firstLine(err.Error()) + " (нужен для up/down/ps/logs)"}
+	}
+
+	return check{name, resOK, "работает, сервер " + v}
+}
+
+// checkCompose проверяет, что up сможет стартовать: есть compose-файлы, у сервисов
+// с build клонированы репозитории и есть Dockerfile, виден файл окружения.
+func checkCompose(e *env) check {
+	const name = "compose"
+
+	cfg, plan, err := e.composeConfig(false)
+	if err != nil {
+		return check{name, resWarn, firstLine(err.Error())}
+	}
+
+	if err := compose.CheckFiles(cfg.Files, e.ws.Root, "создать: gir init --compose"); err != nil {
+		return check{name, resWarn, firstLine(err.Error())}
+	}
+
+	problems, err := compose.CheckBuilds(cfg.Files, e.repoDirs())
+	if err != nil {
+		return check{name, resWarn, firstLine(err.Error())}
+	}
+
+	if len(problems) > 0 {
+		parts := make([]string, len(problems))
+		for i, p := range problems {
+			parts[i] = p.String()
+		}
+
+		return check{name, resWarn, strings.Join(parts, "; ")}
+	}
+
+	details := strings.Join(e.m.Compose.Files, ", ")
+
+	switch {
+	case plan.Path != "":
+		details += "; " + e.relPath(plan.Path)
+	default:
+		if full, planErr := compose.PlanEnv(e.ws.Root, e.m.Compose.EnvFile, false); planErr == nil && full.Create {
+			details += "; нет " + e.relPath(full.Path) + ": gir up создаст его из " + e.relPath(full.Example)
+		}
+	}
+
+	return check{name, resOK, details}
 }
 
 func checkRepos(ctx context.Context, e *env) []check {

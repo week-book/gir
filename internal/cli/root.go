@@ -48,7 +48,7 @@ func exitCode(err error) int {
 	switch {
 	case err == nil:
 		return ExitOK
-	case errors.Is(err, ErrRepoFailed):
+	case errors.Is(err, ErrRepoFailed), errors.Is(err, ErrComposeFailed):
 		return ExitFailed
 	default:
 		return ExitUsage
@@ -70,7 +70,8 @@ func newRootCmd(version string) *cobra.Command {
 
 	root.PersistentFlags().Duration(flagTimeout, git.DefaultTimeout, "лимит на одну git-операцию")
 	root.AddCommand(newInitCmd(), newStatusCmd(), newDoctorCmd(), newSyncCmd(), newPullCmd(), newFetchCmd(), newPushCmd(),
-		newBranchCmd(), newCheckoutCmd(), newCommitCmd(), newExecCmd())
+		newBranchCmd(), newCheckoutCmd(), newCommitCmd(), newExecCmd(),
+		newUpCmd(), newDownCmd(), newPsCmd(), newLogsCmd())
 
 	return root
 }

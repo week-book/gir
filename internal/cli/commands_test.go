@@ -310,7 +310,7 @@ func TestDoctor(t *testing.T) {
 		t.Errorf("код %d, ожидался %d", code, ExitFailed)
 	}
 
-	for _, want := range []string{"git  ok", "docker compose  ok  5.0.2", "ok  ok  доступен", "moved  warn", "origin (/somewhere/else.git) не совпадает", "missing  fail", "ls-remote:", "ok: 3, warn: 1, fail: 1"} {
+	for _, want := range []string{"git  ok", "docker compose  ok  5.0.2", "ok  ok  доступен", "moved  warn", "origin (/somewhere/else.git) не совпадает", "missing  fail", "ls-remote:", "docker daemon  ok", "compose  warn  compose-файл не найден: docker-compose.yml: файла нет", "ok: 4, warn: 2, fail: 1"} {
 		if !strings.Contains(strings.Join(strings.Fields(strings.ReplaceAll(out, "\t", " ")), " "), strings.Join(strings.Fields(want), " ")) {
 			t.Errorf("в выводе нет %q:\n%s", want, out)
 		}

@@ -19,3 +19,4 @@ jobs:
         with:
           version: v2.5.0
       - run: make test build
+      - run: make test-docker

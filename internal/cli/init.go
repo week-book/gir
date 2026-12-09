@@ -22,10 +22,11 @@ import (
 
 func newInitCmd() *cobra.Command {
 	var (
-		name   string
-		url    string
-		repos  []string
-		dryRun bool
+		name        string
+		url         string
+		repos       []string
+		dryRun      bool
+		withCompose bool
 	)
 
 	cmd := &cobra.Command{
@@ -33,7 +34,11 @@ func newInitCmd() *cobra.Command {
 		Short: "Создать gir.yaml в текущем каталоге",
 		Long: `Создаёт gir.yaml в текущем каталоге и дополняет .gitignore (repos/, .gir/, .env).
 Репозитории берутся из --repo, а если флаг не задан — из уже клонированных git-репозиториев
-в каталоге repos/. Существующий gir.yaml не перезаписывается.`,
+в каталоге repos/. Существующий gir.yaml не перезаписывается.
+
+С --compose дополнительно генерируется docker-compose.yml (и шаблон .env.example) для клонированных
+репозиториев с Dockerfile в корне; порты берутся из EXPOSE. Если gir.yaml уже есть, он не меняется, а
+compose-файл строится по нему. Существующий docker-compose.yml не трогается.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cwd, err := os.Getwd()
@@ -42,7 +47,7 @@ func newInitCmd() *cobra.Command {
 			}
 
 			return runInit(cmd.OutOrStdout(), cmd.ErrOrStderr(), initOptions{
-				dir: cwd, name: name, url: url, repos: repos, dryRun: dryRun,
+				dir: cwd, name: name, url: url, repos: repos, dryRun: dryRun, compose: withCompose,
 			})
 		},
 	}
@@ -51,6 +56,7 @@ func newInitCmd() *cobra.Command {
 	cmd.Flags().StringVar(&url, "url", "", "шаблон адреса, например git@host:org/{repo}.git")
 	cmd.Flags().StringSliceVar(&repos, "repo", nil, "репозитории workspace (через запятую)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "показать gir.yaml, ничего не записывая")
+	cmd.Flags().BoolVar(&withCompose, "compose", false, "создать docker-compose.yml для репозиториев с Dockerfile")
 
 	return cmd
 }
@@ -59,6 +65,7 @@ type initOptions struct {
 	dir, name, url string
 	repos          []string
 	dryRun         bool
+	compose        bool
 }
 
 var nonNameRe = regexp.MustCompile(`[^a-z0-9_-]+`)
@@ -77,7 +84,18 @@ func defaultName(dir string) string {
 
 func runInit(stdout, stderr io.Writer, o initOptions) error {
 	manifestPath := filepath.Join(o.dir, workspace.ManifestName)
+
 	if _, err := os.Lstat(manifestPath); err == nil {
+		if o.compose {
+			// Манифест не трогаем: --compose работает по уже существующему.
+			m, loadErr := manifest.Load(manifestPath)
+			if loadErr != nil {
+				return loadErr
+			}
+
+			return initCompose(stdout, stderr, o.dir, m, o.dryRun)
+		}
+
 		return fmt.Errorf("%s уже существует, перезапись запрещена", workspace.ManifestName)
 	}
 
@@ -98,11 +116,15 @@ func runInit(stdout, stderr io.Writer, o initOptions) error {
 
 	// Проверяем собственный результат тем же разбором, что и при чтении:
 	// «создали файл, который сами же не принимаем» недопустимо.
+	var parsed *manifest.Manifest
+
 	if len(repos) > 0 {
 		m, err := manifest.Parse(workspace.ManifestName, []byte(content))
 		if err != nil {
 			return fmt.Errorf("по заданным параметрам получается некорректный манифест: %w", err)
 		}
+
+		parsed = m
 
 		if !reflect.DeepEqual(m.Names(), repos) {
 			return fmt.Errorf("недопустимые имена репозиториев: %s", strings.Join(repos, ", "))
@@ -115,8 +137,15 @@ func runInit(stdout, stderr io.Writer, o initOptions) error {
 	}
 
 	if o.dryRun {
-		_, err := io.WriteString(stdout, content)
-		return err
+		if _, err := io.WriteString(stdout, content); err != nil {
+			return err
+		}
+
+		if o.compose && parsed != nil {
+			return initCompose(stdout, stderr, o.dir, parsed, true)
+		}
+
+		return nil
 	}
 
 	if err := writeNew(manifestPath, content); err != nil {
@@ -140,6 +169,15 @@ func runInit(stdout, stderr io.Writer, o initOptions) error {
 
 	if o.url == "" {
 		_, _ = fmt.Fprintf(stderr, "адрес не задан: укажите url в %s или в %s\n", workspace.ManifestName, filepath.Join(workspace.StateDirName, workspace.LocalConfigName))
+	}
+
+	if o.compose {
+		if parsed == nil {
+			_, _ = fmt.Fprintln(stderr, "docker-compose.yml не создан: в манифесте нет репозиториев")
+			return nil
+		}
+
+		return initCompose(stdout, stderr, o.dir, parsed, false)
 	}
 
 	return nil
