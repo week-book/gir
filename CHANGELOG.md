@@ -19,3 +19,6 @@
 - `gir doctor`: строки `docker daemon` и `compose`.
 - Документ `docs/artifacts.md`: закрытые npm/Maven-библиотеки в образах и сборка артефактов без доступа к реестрам.
 - Интеграционный тест `up`/`down` на настоящем docker (`make test-docker`, build-тег `docker`).
+- `gir lock`: запись веток и SHA репозиториев в локальный `.gir/lock.yaml`; `gir sync --locked` приводит репозитории к зафиксированным коммитам (ветки назад не двигаются, при невозможности fast-forward — detached HEAD).
+- Офлайн-перенос: `gir bundle create` (архив tar.gz: bundle'ы всех веток и тегов, `gir.yaml`, `meta.json` с SHA и контрольными суммами), `gir bundle state` и `create --since` (инкрементальные архивы), `gir bundle apply` (проверка архива и `git bundle verify` до изменений; пустой каталог — клонирование, `--config` для адресов этой стороны; существующий workspace — только fast-forward, расхождения и локальные изменения не затираются).
+- Пакеты `internal/lock`, `internal/bundle`; документ `docs/bundle.md` со сценариями «дом → работа» и «работа → дом».

@@ -132,6 +132,15 @@ func ValidateBranch(b string) error {
 	return nil
 }
 
+// ValidateRepoName проверяет имя репозитория по правилам манифеста.
+func ValidateRepoName(n string) error {
+	if !repoRe.MatchString(n) {
+		return fmt.Errorf("недопустимое имя репозитория %q", n)
+	}
+
+	return nil
+}
+
 // validateRelPath проверяет, что путь относительный и не выходит из workspace.
 func validateRelPath(p string) error {
 	if p == "" {

@@ -24,10 +24,18 @@ const (
 )
 
 func newSyncCmd() *cobra.Command {
-	return newUpdateCmd(modeSync, "sync", "Клонировать недостающие репозитории и безопасно обновить остальные",
+	cmd := newUpdateCmd(modeSync, "sync", "Клонировать недостающие репозитории и безопасно обновить остальные",
 		`Недостающие репозитории клонируются и переключаются на базовую ветку. У остальных выполняется
 fetch --prune и fast-forward текущей ветки. Репозитории с локальными изменениями, расхождением,
-detached HEAD или без upstream пропускаются с пояснением; остальные обрабатываются как обычно.`)
+detached HEAD или без upstream пропускаются с пояснением; остальные обрабатываются как обычно.
+
+С --locked репозитории приводятся к коммитам из .gir/lock.yaml (см. gir lock): ветка получает
+fast-forward до зафиксированного SHA, а если ветка впереди или разошлась, HEAD отсоединяется на
+этом SHA; ветки назад не двигаются. fetch выполняется только если коммита нет локально.`)
+
+	cmd.Flags().Bool(flagLocked, false, "привести репозитории к коммитам из .gir/lock.yaml")
+
+	return cmd
 }
 
 func newPullCmd() *cobra.Command {
@@ -68,6 +76,10 @@ func runUpdate(cmd *cobra.Command, m mode) error {
 	e, err := load(cmd)
 	if err != nil {
 		return err
+	}
+
+	if locked, _ := cmd.Flags().GetBool(flagLocked); locked {
+		return runSyncLocked(cmd, e)
 	}
 
 	repos, err := selectRepos(cmd, e.repos, resolvedRepo)

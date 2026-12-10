@@ -90,6 +90,20 @@ func (c *Client) HeadSHA(ctx context.Context, dir string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// RevParse возвращает полный SHA объекта rev (например, refs/heads/main).
+func (c *Client) RevParse(ctx context.Context, dir, rev string) (string, error) {
+	if err := checkArg("rev", rev); err != nil {
+		return "", err
+	}
+
+	out, err := c.Run(ctx, dir, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(out), nil
+}
+
 // Dirty — число изменённых и неотслеживаемых файлов.
 type Dirty struct {
 	Modified  int // изменённые, добавленные, удалённые, конфликтные

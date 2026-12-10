@@ -19,7 +19,12 @@ const (
 // openRepo проверяет, что у репозитория есть клон, и возвращает его каталог.
 // Если клона нет, возвращает готовый результат (skip или fail), как в spec §4.
 func (e *env) openRepo(ctx context.Context, r manifest.ResolvedRepo) (string, *outcome) {
-	dir := e.dir(r.Repo)
+	return e.openClone(ctx, r.Repo)
+}
+
+// openClone — как openRepo, но для репозитория без вычисленного адреса.
+func (e *env) openClone(ctx context.Context, r manifest.Repo) (string, *outcome) {
+	dir := e.dir(r)
 
 	state, err := e.cloneState(ctx, dir)
 
@@ -28,7 +33,7 @@ func (e *env) openRepo(ctx context.Context, r manifest.ResolvedRepo) (string, *o
 		o := failure(r.Name, err)
 		return "", &o
 	case state == stateNotRepo:
-		o := result(r.Name, report.Fail, "каталог %s существует, но не является git-репозиторием", e.m.RelDir(r.Repo))
+		o := result(r.Name, report.Fail, "каталог %s существует, но не является git-репозиторием", e.m.RelDir(r))
 		return "", &o
 	case state == stateMissing:
 		o := result(r.Name, report.Skip, "не клонирован (его клонирует gir sync)")

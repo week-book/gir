@@ -71,7 +71,8 @@ func newRootCmd(version string) *cobra.Command {
 	root.PersistentFlags().Duration(flagTimeout, git.DefaultTimeout, "лимит на одну git-операцию")
 	root.AddCommand(newInitCmd(), newStatusCmd(), newDoctorCmd(), newSyncCmd(), newPullCmd(), newFetchCmd(), newPushCmd(),
 		newBranchCmd(), newCheckoutCmd(), newCommitCmd(), newExecCmd(),
-		newUpCmd(), newDownCmd(), newPsCmd(), newLogsCmd())
+		newUpCmd(), newDownCmd(), newPsCmd(), newLogsCmd(),
+		newLockCmd(), newBundleCmd())
 
 	return root
 }
