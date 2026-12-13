@@ -1,0 +1,45 @@
+# Сборка релизов: `make release-check` (проверка конфигурации), `make snapshot` (локальная сборка
+# без публикации), публикация — тегом vX.Y.Z (.github/workflows/release.yml). Нужен goreleaser v2.
+version: 2
+
+project_name: gir
+
+builds:
+  - id: gir
+    main: ./cmd/gir
+    binary: gir
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+      - -mod=vendor
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+
+archives:
+  - id: gir
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - CHANGELOG.md
+      - docs/*.md
+      - examples/**/*
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# История изменений ведётся вручную в CHANGELOG.md.
+changelog:
+  disable: true
+
+release:
+  github:
+    owner: week-book
+    name: gir
+  draft: false
+  prerelease: auto

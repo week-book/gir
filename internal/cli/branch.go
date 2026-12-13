@@ -202,8 +202,9 @@ func newCheckoutCmd() *cobra.Command {
 нет, пропускаются (skip), как и репозитории с локальными изменениями.
 
 С --base каждый репозиторий переключается на свою базовую ветку (branch в манифесте).`,
-		Args: cobra.MaximumNArgs(1),
-		RunE: runCheckout,
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: completeBranches,
+		RunE:              runCheckout,
 	}
 
 	addSelectFlags(cmd)
@@ -283,7 +284,7 @@ func runCheckout(cmd *cobra.Command, args []string) error {
 	// Опечатка в имени ветки не должна выглядеть как успех: ветки нет нигде, где
 	// это удалось проверить, и ни один репозиторий не переключён.
 	if !base && missing > 0 && touched == 0 {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "gir: предупреждение: ветки %s нет ни в одном из проверенных репозиториев\n", name)
+		warnf(cmd.ErrOrStderr(), "ветки %s нет ни в одном из проверенных репозиториев", name)
 	}
 
 	return finish(cmd, outs, asJSON)

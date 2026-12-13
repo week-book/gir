@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
+
+	"github.com/week-book/gir/internal/ui"
 )
 
 // Result — итог операции над одним репозиторием.
@@ -74,30 +75,71 @@ func Line(s string) string {
 }
 
 // WriteTable печатает вывод команд (если есть), таблицу и итоговую строку.
+// Цвет включается автоматически (см. пакет ui).
 func (r Report) WriteTable(w io.Writer) error {
+	return r.WriteTableColor(w, ui.Enabled(w))
+}
+
+// WriteTableColor — как WriteTable, но цвет задаётся явно.
+func (r Report) WriteTableColor(w io.Writer, color bool) error {
 	for _, e := range r.Entries {
 		if out := strings.TrimRight(e.Output, "\n"); out != "" {
-			if _, err := fmt.Fprintf(w, "== %s ==\n%s\n\n", e.Repo, out); err != nil {
+			if _, err := fmt.Fprintf(w, "%s\n%s\n\n", ui.Paint(color, ui.Bold, "== "+e.Repo+" =="), out); err != nil {
 				return err
 			}
 		}
 	}
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "REPO\tRESULT\tDETAILS")
+	rows := make([][]string, 0, len(r.Entries)+1)
+	rows = append(rows, []string{"REPO", "RESULT", "DETAILS"})
 
 	for _, e := range r.Entries {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", e.Repo, e.Result, Line(e.Details))
+		rows = append(rows, []string{e.Repo, string(e.Result), Line(e.Details)})
 	}
 
-	if err := tw.Flush(); err != nil {
+	err := ui.Table(w, color, rows, func(row, col int, cell string) (ui.Style, bool) {
+		switch {
+		case row == 0:
+			return ui.Bold, true
+		case col == 1:
+			return ResultStyle(Result(cell))
+		}
+
+		return "", false
+	})
+	if err != nil {
 		return err
 	}
 
 	s := r.Summary()
-	_, err := fmt.Fprintf(w, "\nok: %d, skip: %d, fail: %d\n", s.OK, s.Skip, s.Fail)
+
+	_, err = fmt.Fprintf(w, "\n%s\n", SummaryLine(color, s))
 
 	return err
+}
+
+// ResultStyle возвращает цвет результата: ok — зелёный, skip — жёлтый, fail — красный.
+func ResultStyle(res Result) (ui.Style, bool) {
+	switch res {
+	case OK:
+		return ui.Green, true
+	case Skip:
+		return ui.Yellow, true
+	case Fail:
+		return ui.Red, true
+	}
+
+	return "", false
+}
+
+// SummaryLine — итоговая строка «ok: 1, skip: 1, fail: 1»; ненулевое число ошибок красится.
+func SummaryLine(color bool, s Summary) string {
+	fail := fmt.Sprintf("fail: %d", s.Fail)
+	if s.Fail > 0 {
+		fail = ui.Paint(color, ui.Red, fail)
+	}
+
+	return fmt.Sprintf("ok: %d, skip: %d, %s", s.OK, s.Skip, fail)
 }
 
 // WriteJSON печатает отчёт в формате {"results":[...],"summary":{...}}.

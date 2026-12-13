@@ -2,16 +2,17 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/week-book/gir/internal/git"
 	"github.com/week-book/gir/internal/manifest"
+	"github.com/week-book/gir/internal/ui"
 )
 
 func newStatusCmd() *cobra.Command {
@@ -31,41 +32,62 @@ func newStatusCmd() *cobra.Command {
 				return err
 			}
 
-			return runStatus(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), e)
+			return runStatus(cmd.Context(), cmd, e)
 		},
 	}
 
 	addSelectFlags(cmd)
+	cmd.Flags().Bool(flagJSON, false, "машиночитаемый вывод")
 
 	return cmd
 }
 
+// Состояния репозитория в JSON-выводе status.
+const (
+	statusCloned  = "cloned"     // клон есть, состояние прочитано
+	statusMissing = "missing"    // каталога нет
+	statusNotRepo = "not-a-repo" // каталог есть, но это не git-репозиторий
+	statusError   = "error"      // не удалось прочитать состояние
+)
+
+// statusRow — состояние одного репозитория; json-поля описаны в docs/spec.md.
 type statusRow struct {
-	repo, branch, sync, changes string
-	failed                      bool
+	Repo      string `json:"repo"`
+	State     string `json:"state"`
+	Branch    string `json:"branch,omitempty"` // пусто при detached HEAD
+	SHA       string `json:"sha,omitempty"`    // только при detached HEAD
+	Detached  bool   `json:"detached"`
+	Upstream  bool   `json:"upstream"`
+	Ahead     int    `json:"ahead"`
+	Behind    int    `json:"behind"`
+	Modified  int    `json:"modified"`
+	Untracked int    `json:"untracked"`
+	Error     string `json:"error,omitempty"`
+
+	// Представление для таблицы.
+	branchText, syncText, changes string
+	failed                        bool
 }
 
-func runStatus(ctx context.Context, stdout, stderr io.Writer, e *env) error {
+func runStatus(ctx context.Context, cmd *cobra.Command, e *env) error {
+	stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	asJSON, _ := cmd.Flags().GetBool(flagJSON)
+
 	rows := make([]statusRow, 0, len(e.m.Repos))
 	failed := false
 
 	for _, r := range e.m.Repos {
 		row := repoStatus(ctx, e, r)
-		if row.failed {
-			failed = true
-		}
+		failed = failed || row.failed
 
 		rows = append(rows, row)
 	}
 
-	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "REPO\tBRANCH\tSYNC\tCHANGES")
-
-	for _, row := range rows {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", row.repo, row.branch, row.sync, row.changes)
-	}
-
-	if err := tw.Flush(); err != nil {
+	if asJSON {
+		if err := writeStatusJSON(stdout, rows); err != nil {
+			return err
+		}
+	} else if err := writeStatusTable(stdout, rows); err != nil {
 		return err
 	}
 
@@ -77,45 +99,96 @@ func runStatus(ctx context.Context, stdout, stderr io.Writer, e *env) error {
 	return nil
 }
 
+func writeStatusJSON(w io.Writer, rows []statusRow) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+
+	return enc.Encode(struct {
+		Repos []statusRow `json:"repos"`
+	}{rows})
+}
+
+func writeStatusTable(w io.Writer, rows []statusRow) error {
+	table := [][]string{{"REPO", "BRANCH", "SYNC", "CHANGES"}}
+	for _, r := range rows {
+		table = append(table, []string{r.Repo, r.branchText, r.syncText, r.changes})
+	}
+
+	paint := func(row, col int, cell string) (ui.Style, bool) {
+		if row == 0 {
+			return ui.Bold, true
+		}
+
+		r := rows[row-1]
+
+		switch {
+		case col == 2 && cell != "-" && cell != "=":
+			return ui.Yellow, true
+		case col == 3 && r.State == statusError:
+			return ui.Red, true
+		case col == 3 && r.State != statusCloned:
+			return ui.Yellow, true
+		case col == 3 && cell == "чисто":
+			return ui.Green, true
+		case col == 3:
+			return ui.Yellow, true
+		}
+
+		return "", false
+	}
+
+	return ui.Table(w, ui.Enabled(w), table, paint)
+}
+
 func repoStatus(ctx context.Context, e *env, r manifest.Repo) statusRow {
-	row := statusRow{repo: r.Name, branch: "-", sync: "-"}
+	row := statusRow{Repo: r.Name, branchText: "-", syncText: "-"}
 	dir := e.dir(r)
 
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		row.State = statusMissing
 		row.changes = "не клонирован"
+
 		return row
 	}
 
 	if !e.git.IsRepo(ctx, dir) {
+		row.State = statusNotRepo
 		row.changes = "каталог не является git-репозиторием"
+
 		return row
 	}
 
 	fail := func(err error) statusRow {
 		row.failed = true
-		row.changes = "ошибка: " + firstLine(err.Error())
+		row.State = statusError
+		row.Error = firstLine(err.Error())
+		row.changes = "ошибка: " + row.Error
 
 		return row
 	}
 
+	row.State = statusCloned
+
 	branch, err := e.git.CurrentBranch(ctx, dir)
-	detached := errors.Is(err, git.ErrDetached)
+	row.Detached = errors.Is(err, git.ErrDetached)
 
 	switch {
-	case detached:
+	case row.Detached:
 		sha, shaErr := e.git.HeadSHA(ctx, dir)
 		if shaErr != nil {
 			return fail(shaErr)
 		}
 
-		row.branch = shortSHA(sha)
+		row.SHA = sha
+		row.branchText = shortSHA(sha)
 	case err != nil:
 		return fail(err)
 	default:
-		row.branch = branch
+		row.Branch = branch
+		row.branchText = branch
 	}
 
-	if !detached {
+	if !row.Detached {
 		ab, abErr := e.git.AheadBehind(ctx, dir)
 
 		switch {
@@ -123,9 +196,12 @@ func repoStatus(ctx context.Context, e *env, r manifest.Repo) statusRow {
 		case abErr != nil:
 			return fail(abErr)
 		case ab == (git.AheadBehind{}):
-			row.sync = "="
+			row.Upstream = true
+			row.syncText = "="
 		default:
-			row.sync = fmt.Sprintf("+%d/-%d", ab.Ahead, ab.Behind)
+			row.Upstream = true
+			row.Ahead, row.Behind = ab.Ahead, ab.Behind
+			row.syncText = fmt.Sprintf("+%d/-%d", ab.Ahead, ab.Behind)
 		}
 	}
 
@@ -134,6 +210,7 @@ func repoStatus(ctx context.Context, e *env, r manifest.Repo) statusRow {
 		return fail(err)
 	}
 
+	row.Modified, row.Untracked = d.Modified, d.Untracked
 	row.changes = describeDirty(d)
 
 	return row

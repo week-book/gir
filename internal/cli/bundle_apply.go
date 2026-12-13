@@ -379,7 +379,7 @@ func (a *applier) prepareClean(cmd *cobra.Command) error {
 	}
 
 	if rerr == nil {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "gir: предупреждение: gir.yaml в репозитории workspace отличается от архивного; взят архивный")
+		warnf(cmd.ErrOrStderr(), "gir.yaml в репозитории workspace отличается от архивного; взят архивный")
 	}
 
 	return lock.WriteFileAtomic(dst, want, 0o644) //nolint:gosec // манифест предназначен для git
@@ -389,7 +389,7 @@ func (a *applier) prepareClean(cmd *cobra.Command) error {
 // предупреждает, что адреса origin взяты из манифеста архива.
 func (a *applier) installConfig(cmd *cobra.Command) error {
 	if a.configPath == "" {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "gir: предупреждение: origin настроен по адресам из gir.yaml архива; если на этой стороне адреса другие, "+
+		warnf(cmd.ErrOrStderr(), "origin настроен по адресам из gir.yaml архива; если на этой стороне адреса другие, "+
 			"повторите перенос с --config <файл> (локальный конфиг с вашими адресами)")
 
 		return nil

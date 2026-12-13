@@ -370,11 +370,11 @@ func TestDoctorOldGit(t *testing.T) {
 	}
 
 	c := checkGit(t.Context(), gitClientWith(fake))
-	if c.result != resFail || !strings.Contains(c.details, "старше") {
+	if c.Result != resFail || !strings.Contains(c.Details, "старше") {
 		t.Errorf("%+v", c)
 	}
 
-	if c = checkGit(t.Context(), gitClientWith("/nonexistent/git")); c.result != resFail {
+	if c = checkGit(t.Context(), gitClientWith("/nonexistent/git")); c.Result != resFail {
 		t.Errorf("%+v", c)
 	}
 }

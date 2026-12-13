@@ -52,7 +52,7 @@ func runSyncLocked(cmd *cobra.Command, e *env) error {
 
 	if len(stale) > 0 {
 		sort.Strings(stale)
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "gir: предупреждение: в lock-файле есть репозитории, которых нет в манифесте: %s\n", strings.Join(stale, ", "))
+		warnf(cmd.ErrOrStderr(), "в lock-файле есть репозитории, которых нет в манифесте: %s", strings.Join(stale, ", "))
 	}
 
 	outs := runner.Map(cmd.Context(), jobs, repos, func(ctx context.Context, r manifest.ResolvedRepo) outcome {

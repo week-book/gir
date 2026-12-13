@@ -101,7 +101,7 @@ func (e *env) loadLockForUpdate(cmd *cobra.Command) *lock.Lock {
 		old.Created = time.Now().UTC().Format(time.RFC3339)
 		return old
 	case !errors.Is(err, lock.ErrNotFound):
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "gir: предупреждение: прежний lock-файл не прочитан и будет заменён:", err)
+		warnf(cmd.ErrOrStderr(), "прежний lock-файл не прочитан и будет заменён: %v", err)
 	}
 
 	return lock.New(time.Now())

@@ -198,7 +198,7 @@ func runBundleCreate(cmd *cobra.Command, _ []string) error {
 		}
 
 		if rep.Failed() {
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "gir: предупреждение: архив неполный: часть репозиториев не упакована")
+			warnf(cmd.ErrOrStderr(), "архив неполный: часть репозиториев не упакована")
 		}
 	}
 

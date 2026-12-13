@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,7 +10,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -17,6 +17,7 @@ import (
 	"github.com/week-book/gir/internal/git"
 	"github.com/week-book/gir/internal/manifest"
 	"github.com/week-book/gir/internal/runner"
+	"github.com/week-book/gir/internal/ui"
 	"github.com/week-book/gir/internal/workspace"
 )
 
@@ -32,9 +33,9 @@ const (
 )
 
 type check struct {
-	name    string
-	result  checkResult
-	details string
+	Name    string      `json:"name"`
+	Result  checkResult `json:"result"`
+	Details string      `json:"details"`
 }
 
 func newDoctorCmd() *cobra.Command {
@@ -75,21 +76,24 @@ remote каждого репозитория (git ls-remote), откуда вз�
 				}
 			}
 
-			return runDoctor(cmd.Context(), cmd.OutOrStdout(), e)
+			asJSON, _ := cmd.Flags().GetBool(flagJSON)
+
+			return runDoctor(cmd.Context(), cmd.OutOrStdout(), e, asJSON)
 		},
 	}
 
 	addSelectFlags(cmd)
 	cmd.Flags().IntP(flagJobs, "j", 0, "число параллельных проверок remote")
+	cmd.Flags().Bool(flagJSON, false, "машиночитаемый вывод")
 
 	return cmd
 }
 
-func runDoctor(ctx context.Context, stdout io.Writer, e *env) error {
+func runDoctor(ctx context.Context, stdout io.Writer, e *env, asJSON bool) error {
 	dc := checkDocker(ctx)
 	checks := []check{checkGit(ctx, e.git), dc}
 
-	if dc.result == resOK {
+	if dc.Result == resOK {
 		checks = append(checks, checkDockerDaemon(ctx))
 	}
 
@@ -101,27 +105,83 @@ func runDoctor(ctx context.Context, stdout io.Writer, e *env) error {
 	}
 
 	counts := map[checkResult]int{}
-
-	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "CHECK\tRESULT\tDETAILS")
-
 	for _, c := range checks {
-		counts[c.result]++
-
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", c.name, c.result, c.details)
+		counts[c.Result]++
 	}
 
-	if err := tw.Flush(); err != nil {
+	var err error
+	if asJSON {
+		err = writeDoctorJSON(stdout, checks, counts)
+	} else {
+		err = writeDoctorTable(stdout, checks, counts)
+	}
+
+	if err != nil {
 		return err
 	}
-
-	_, _ = fmt.Fprintf(stdout, "\nok: %d, warn: %d, fail: %d\n", counts[resOK], counts[resWarn], counts[resFail])
 
 	if counts[resFail] > 0 {
 		return ErrRepoFailed
 	}
 
 	return nil
+}
+
+func writeDoctorJSON(w io.Writer, checks []check, counts map[checkResult]int) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+
+	type summary struct {
+		OK   int `json:"ok"`
+		Warn int `json:"warn"`
+		Fail int `json:"fail"`
+	}
+
+	return enc.Encode(struct {
+		Checks  []check `json:"checks"`
+		Summary summary `json:"summary"`
+	}{checks, summary{counts[resOK], counts[resWarn], counts[resFail]}})
+}
+
+func writeDoctorTable(w io.Writer, checks []check, counts map[checkResult]int) error {
+	color := ui.Enabled(w)
+	table := [][]string{{"CHECK", "RESULT", "DETAILS"}}
+
+	for _, c := range checks {
+		table = append(table, []string{c.Name, string(c.Result), c.Details})
+	}
+
+	err := ui.Table(w, color, table, func(row, col int, cell string) (ui.Style, bool) {
+		switch {
+		case row == 0:
+			return ui.Bold, true
+		case col != 1:
+			return "", false
+		}
+
+		switch checkResult(cell) {
+		case resOK:
+			return ui.Green, true
+		case resWarn:
+			return ui.Yellow, true
+		case resFail:
+			return ui.Red, true
+		}
+
+		return "", false
+	})
+	if err != nil {
+		return err
+	}
+
+	fail := fmt.Sprintf("fail: %d", counts[resFail])
+	if counts[resFail] > 0 {
+		fail = ui.Paint(color, ui.Red, fail)
+	}
+
+	_, err = fmt.Fprintf(w, "\nok: %d, warn: %d, %s\n", counts[resOK], counts[resWarn], fail)
+
+	return err
 }
 
 func checkGit(ctx context.Context, g *git.Client) check {
@@ -219,11 +279,11 @@ func checkRepos(ctx context.Context, e *env) []check {
 }
 
 func checkRepo(ctx context.Context, e *env, r manifest.ResolvedRepo) check {
-	c := check{name: r.Name, result: resOK, details: "доступен; адрес: " + string(r.Source)}
+	c := check{Name: r.Name, Result: resOK, Details: "доступен; адрес: " + string(r.Source)}
 
 	if err := e.git.LsRemote(ctx, r.Address); err != nil {
-		c.result = resFail
-		c.details = firstLine(err.Error()) + "; адрес: " + string(r.Source)
+		c.Result = resFail
+		c.Details = firstLine(err.Error()) + "; адрес: " + string(r.Source)
 
 		return c
 	}
@@ -237,11 +297,11 @@ func checkRepo(ctx context.Context, e *env, r manifest.ResolvedRepo) check {
 
 	switch {
 	case err != nil:
-		c.result = resWarn
-		c.details += "; у клона нет origin"
+		c.Result = resWarn
+		c.Details += "; у клона нет origin"
 	case origin != r.Address:
-		c.result = resWarn
-		c.details += fmt.Sprintf("; origin (%s) не совпадает с ожидаемым (%s)", origin, r.Address)
+		c.Result = resWarn
+		c.Details += fmt.Sprintf("; origin (%s) не совпадает с ожидаемым (%s)", origin, r.Address)
 	}
 
 	return c

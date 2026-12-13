@@ -71,7 +71,14 @@
 | `--timeout` | лимит на одну git-операцию, по умолчанию `10m` |
 
 **Вывод:** результат — в stdout, ход выполнения и диагностика — в stderr. Порядок репо —
-как в манифесте. Цвет только в TTY, `NO_COLOR` отключает.
+как в манифесте. Цвет только в TTY (результат `ok` — зелёный, `skip` и `warn` — жёлтый, `fail` и ошибки — красный);
+`NO_COLOR` (любое непустое значение) и `TERM=dumb` отключают его, `CLICOLOR_FORCE=1` включает принудительно
+(`NO_COLOR` сильнее). `--json` никогда не красится.
+
+**Сообщения в stderr** начинаются с `gir:`; предупреждения — `gir: предупреждение: …`. Ошибка использования
+(неизвестная команда или флаг, неверное число аргументов, неверное значение флага) — код 2, сообщение по-русски,
+для опечатки в команде — «Возможно, вы имели в виду: …», затем `Справка: gir <команда> --help`.
+Ошибка «часть репозиториев не удалась» (код 1) отдельной строкой не печатается: причины уже в отчёте.
 
     REPO           RESULT  DETAILS
     share-api      ok      main: +3 commits
@@ -104,7 +111,8 @@
 **`--repo`, `--tag`, `--jobs`** действуют в `sync`, `pull`, `fetch`, `push`, `branch`, `checkout`, `commit`,
 `exec`; `--repo`, `--tag` — ещё в
 `status` и `doctor`, `--jobs` — ещё в `doctor`. `--jobs`: флаг → `jobs` из `.gir/config.yaml` → 4.
-`--json` есть у `sync`, `pull`, `fetch`, `push`, `branch`, `checkout`, `commit`, `exec` (у `status` и `doctor` — нет, у них своя таблица).
+`--json` есть у `sync`, `pull`, `fetch`, `push`, `branch`, `checkout`, `commit`, `exec`, `lock`, `bundle create|apply`
+(формат выше) и у `status`, `doctor` (свои форматы, см. ниже).
 Предупреждения (например, `origin` не совпадает с ожидаемым адресом) идут в stderr и не
 попадают в stdout и `--json`.
 
@@ -126,13 +134,17 @@
 ### status
 Без сети. Столбцы: репо, ветка (или SHA при detached HEAD), ahead/behind относительно
 upstream, число изменённых и неотслеживаемых файлов. Грязное дерево не является ошибкой.
+`--json`: `{"repos":[{"repo","state","branch","sha","detached","upstream","ahead","behind","modified","untracked","error"}]}`;
+`state` — `cloned`, `missing` (каталога нет), `not-a-repo` или `error` (тогда заполнено `error`, код 1);
+`branch` пуст при detached HEAD, `sha` заполнен только при нём; `ahead`/`behind` — 0 без upstream (`upstream: false`).
 
 ### doctor
 Версия git, наличие `docker compose` (≥ 2, отсутствие — предупреждение), работает ли демон
 docker (`docker daemon`, предупреждение: нужен только для `up`/`down`/`ps`/`logs`), состояние
 compose в workspace (строка `compose`: есть ли файлы, клонированы ли репо и есть ли Dockerfile
 у сервисов с `build`, виден ли `.env`; проблемы — предупреждение), доступ к каждому remote
-(`git ls-remote`), откуда взят адрес, совпадает ли с ним `origin`.
+(`git ls-remote`), откуда взят адрес, совпадает ли с ним `origin`. Код 1, если есть хотя бы один `fail`.
+`--json`: `{"checks":[{"name","result","details"}],"summary":{"ok","warn","fail"}}`, `result` — `ok`, `warn`, `fail`.
 
 ### sync
 Нет клона — `clone` и переход на базовую ветку. Есть — `fetch --prune`, затем fast-forward
@@ -310,7 +322,14 @@ SHA локальных веток и тегов всех клонированн�
 Исходный архив не меняется; временные файлы лежат в `.gir/apply-*` и удаляются.
 
 ### completion bash|zsh, --version
-Стандартные средства cobra.
+`gir completion bash|zsh` печатает скрипт в stdout (bash — нужен пакет bash-completion); другие оболочки не
+поддерживаются (код 2). Дополняются команды и флаги, значения `--repo` и `--tag` (из `gir.yaml` текущего workspace,
+через запятую, без повторов) и имя ветки в `checkout` (локальные ветки и `origin/*` клонированных репо, без сети).
+Вне workspace значения не предлагаются. `gir --version` печатает `gir version <версия>`; версия подставляется
+при сборке (`-ldflags -X main.version`).
+
+### Справка и справочник
+Тексты справки — по-русски. `docs/commands.md` создаётся из описаний команд (`make docs`), тест проверяет, что файл актуален.
 
 ## 6. Структура кода
 
@@ -325,6 +344,8 @@ SHA локальных веток и тегов всех клонированн�
     internal/compose/    запуск docker compose, проверки, генерация (спринт 4)
     internal/lock/       .gir/lock.yaml                     (спринт 5)
     internal/bundle/     формат архива: meta, состояние, tar.gz (спринт 5)
+    internal/ui/         цвет с автоотключением, таблицы       (спринт 6)
+    cmd/gendocs/         генератор docs/commands.md             (спринт 6)
 
 Пакеты создаются в своих спринтах.
 

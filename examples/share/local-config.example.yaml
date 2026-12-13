@@ -1,0 +1,15 @@
+# Локальный конфиг этой стороны: копируется в .gir/config.yaml (в git не попадает).
+# Нужен, когда адреса репозиториев на этом компьютере отличаются от записанных в gir.yaml,
+# например в закрытом контуре. Поиск адреса: repos.<имя>.url → repos.<имя>.url из gir.yaml →
+# url отсюда → url из gir.yaml.
+
+# Шаблон адреса вместо url из gir.yaml. {repo} — имя репозитория, {group} — его группа.
+url: "git@gitea.example.com:{group}/{repo}.git"
+
+# Параллелизм по умолчанию (флаг --jobs сильнее).
+jobs: 4
+
+# Адрес отдельного репозитория целиком.
+repos:
+  share-wrapper:
+    url: "git@gitea.example.com:module/share-wrapper.git"

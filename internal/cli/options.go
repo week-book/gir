@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 
 	"github.com/week-book/gir/internal/manifest"
 	"github.com/week-book/gir/internal/runner"
+	"github.com/week-book/gir/internal/ui"
 )
 
 const (
@@ -26,6 +26,9 @@ const (
 func addSelectFlags(cmd *cobra.Command) {
 	cmd.Flags().StringSlice(flagRepo, nil, "только эти репозитории (через запятую)")
 	cmd.Flags().StringSlice(flagTag, nil, "репозитории с любым из тегов (через запятую)")
+
+	_ = cmd.RegisterFlagCompletionFunc(flagRepo, completeRepoFlag)
+	_ = cmd.RegisterFlagCompletionFunc(flagTag, completeTagFlag)
 }
 
 // addRunFlags добавляет --jobs и --json.
@@ -126,21 +129,4 @@ func (e *env) jobs(cmd *cobra.Command) (int, error) {
 }
 
 // isTerminal сообщает, что r — интерактивный терминал. Переменная нужна тестам.
-// /dev/null тоже символьное устройство, но не терминал.
-var isTerminal = func(r io.Reader) bool {
-	f, ok := r.(*os.File)
-	if !ok {
-		return false
-	}
-
-	fi, err := f.Stat()
-	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-
-	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(fi, null) {
-		return false
-	}
-
-	return true
-}
+var isTerminal = func(r io.Reader) bool { return ui.IsTerminal(r) }

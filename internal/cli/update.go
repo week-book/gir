@@ -108,7 +108,7 @@ func finish(cmd *cobra.Command, outs []outcome, asJSON bool) error {
 
 	for _, o := range outs {
 		for _, w := range o.warnings {
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "gir: предупреждение:", w)
+			warnf(cmd.ErrOrStderr(), "%s", w)
 		}
 
 		rep.Entries = append(rep.Entries, o.entry)
