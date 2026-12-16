@@ -1,171 +1,147 @@
-# npm/Maven-библиотеки в образах и локальная сборка артефактов
+# Локальные артефакты: npm/Maven-библиотеки без доступа к корпоративным реестрам
 
-Раздел спринта 4. Автоматизации в MVP **нет**: ниже описаны текущая схема, ручной рецепт для дома
-и решение, которое заложено для v0.2 (`gir artifacts`). Dockerfile'ы сервисов `share` в этом
-репозитории отсутствуют, поэтому фрагменты ниже — шаблоны, их нужно сверить с реальными файлами
-(версии Node/JDK, имена модулей, наличие lock-файла).
+Документ описывает схему, которую автоматизирует v0.2 (`gir artifacts`, `gir deps`, профиль `home`). Формат манифеста и правила — в [spec.md](spec.md), §7. Пока автоматизации нет, раздел 4 — ручной рецепт, проверенный на реальной сборке (2026-12-16). Корпоративные адреса здесь, в манифесте и в git не приводятся.
 
 ## 1. Постановка
 
-Сервисы `share-app` (npm) и `share-api` (Maven) зависят от закрытых библиотек:
+| Репозиторий | Пакет | Тип | Откуда берётся на работе |
+|---|---|---|---|
+| `theme` | `@portal/theme` (2.1.3) | npm | корпоративный пакетный реестр |
+| `components` | `@portal/components` (0.0.2) | npm, pnpm-монорепо | он же |
+| `share-wrapper` | `ktg.app:callfunctionwrapper:0.0.1-SNAPSHOT` | Maven | корпоративный Maven-репозиторий |
 
-| Библиотека | Тип | Откуда зависимость берётся на работе |
-|---|---|---|
-| `them`, `components` (`@portal/*`) | npm | корпоративный npm-реестр |
-| `share-wrapper` | Maven | корпоративный Maven-репозиторий |
+Потребители: `share-app-vue` (npm: `@portal/theme`, `@portal/components`) и `share-api` (Maven: `callfunctionwrapper`). `components` зависит от `@portal/theme` как от обычной и peer-зависимости.
 
-Дома доступа к этим реестрам **нет**, зато у всех библиотек есть исходники — это репозитории
-workspace. Публичные зависимости (npmjs, Maven Central) дома доступны.
+Дома корпоративных реестров нет, исходники библиотек есть. Поэтому закрытые библиотеки собираются в **локальное хранилище артефактов**, а потребители берут их оттуда. Репозитории остаются такими, какими их ждёт рабочий git: всё домашнее живёт в профиле, в `.gir/generated/` и во временных правках, которые возвращаются.
 
-Вывод: закрытые библиотеки дома собираются из исходников workspace и кладутся в **локальное
-хранилище артефактов**; образы сервисов берут их оттуда, а не из реестра.
+## 2. Как это работает на работе
 
-## 2. Как это работает на работе (без изменений)
+Без профиля `gir` ничего не меняет: Dockerfile ставят зависимости из корпоративных реестров, `gir up` вызывает `docker compose up --build`. Токены реестра нельзя запекать в образ (BuildKit-секрет или файл вне контекста). Если сборка падает на загрузке зависимости, это доступ к реестру, а не `gir`.
 
-Dockerfile сервиса ставит зависимости из корпоративного реестра. Логин/токен реестра нельзя
-запекать в образ: передавайте их через BuildKit-секрет (`RUN --mount=type=secret,id=npmrc ...`)
-или `.npmrc`/`settings.xml` вне контекста сборки. `gir up` ничего об этом не знает: он только
-вызывает `docker compose up --build`. Если сборка падает на загрузке зависимости, это проблема
-доступа к реестру, а не `gir`.
-
-## 3. Хранилище артефактов
-
-Один каталог, не попадающий в git (`.gir/` уже в `.gitignore`):
+## 3. Хранилище
 
 ```
 .gir/artifacts/
-├── npm/        portal-them-1.4.0.tgz, portal-components-2.1.0.tgz   # результат npm pack
-├── maven/      ru/.../share-wrapper/1.0.0/share-wrapper-1.0.0.{jar,pom}   # обычный layout репозитория
-└── index.yaml  # что собрано: имя, версия, репо, SHA исходников, время (для воспроизводимости)
+├── npm/        portal-theme-2.1.3.tgz, portal-components-0.0.2.tgz
+├── maven/      ktg/app/callfunctionwrapper/0.0.1-SNAPSHOT/...   # layout репозитория
+└── index.yaml  # пакет, версия, репо, SHA, версии инструментов, sha256, время
 ```
 
-Причины выбора «каталог с файлами», а не поднятый реестр (Verdaccio/Nexus):
-- работает полностью офлайн и без запущенных сервисов;
-- одинаково для npm и Maven;
-- хранилище можно положить в архив рядом с bundle (кандидат на `bundle create --with-artifacts`,
-  не MVP) или собрать заново из SHA в `index.yaml`.
+Каталог с файлами, а не реестр: работает офлайн, одинаково для npm и Maven. Имена и версии берутся из `package.json`, `pom.xml` и индекса.
 
-Единственное неудобство — lock-файлы (см. §5); если оно окажется критичным, запасной вариант —
-Verdaccio в compose-профиле, куда те же `.tgz` публикуются `npm publish`.
+## 4. Ручной рецепт (проверен; заменяется `gir artifacts build`)
 
-## 4. Сборка библиотек (ручной рецепт для MVP)
+Порядок: `theme` → `components` → `share-app-vue`; `share-wrapper` → `share-api`. Код библиотек дома не правится, пересборка нужна при смене SHA. Все команды из корня workspace (`ROOT=$PWD`). После каждого шага `git status --short` в репо должен быть пуст.
 
-Сборка идёт в контейнерах, поэтому на домашнем компьютере нужен только docker. Команды
-выполняются из корня workspace; `gir exec` не нужен, так как контейнер сам монтирует клон.
+### 4.1. `theme`
 
-npm (повторить для каждой библиотеки; Node подставьте ту, что в `.nvmrc`/`engines` библиотеки):
+В lock все 141 запись `resolved` ведут на корпоративное зеркало, поэтому `npm ci` на оригинале дома не пройдёт. Правим lock, собираем, откатываем:
 
 ```sh
-mkdir -p .gir/artifacts/npm
-docker run --rm -v "$PWD/repos/them:/src" -v "$PWD/.gir/artifacts/npm:/out" -w /src node:20 \
-  sh -c 'npm ci && npm run build --if-present && npm pack --pack-destination /out'
+cd repos/theme
+sed -i 's#https://<хост-зеркала>/npm/#https://registry.npmjs.org/#g' package-lock.json
+npm ci && npm run build
+npm pack --pack-destination "$ROOT/.gir/artifacts/npm"
+git diff package-lock.json > "$ROOT/.gir/experiments/theme-lock.diff"   # содержит адрес, не публиковать
+git checkout -- package-lock.json
 ```
 
-Maven (кэш зависимостей — в именованном томе, чтобы не качать каждый раз):
+Результат: `portal-theme-2.1.3.tgz` (4.1 МБ).
+
+### 4.2. `components` (pnpm-монорепо, пакет в `packages/components`)
+
+Override на тарболл `theme` (абсолютный путь принят), установка **без** `--frozen-lockfile` (с override он падает), сборка, упаковка, откат двух файлов:
 
 ```sh
-mkdir -p .gir/artifacts/maven
-docker run --rm -v "$PWD/repos/share-wrapper:/src" -v "$PWD/.gir/artifacts/maven:/out" \
-  -v gir-m2:/root/.m2 -w /src maven:3-eclipse-temurin-17 \
-  mvn -B -DskipTests deploy -DaltDeploymentRepository=local::file:/out
+cd repos/components
+printf "\noverrides:\n  '@portal/theme': 'file:%s'\n" "$ROOT/.gir/artifacts/npm/portal-theme-2.1.3.tgz" >> pnpm-workspace.yaml
+pnpm install
+pnpm run build:components
+(cd packages/components && npm pack --pack-destination "$ROOT/.gir/artifacts/npm")
+git checkout -- pnpm-workspace.yaml pnpm-lock.yaml
 ```
 
-Порядок: сначала библиотеки, от которых зависят другие (`them` → `components`, если
-`components` зависит от `them`). Если библиотека сама тянет закрытую зависимость, её надо собрать
-раньше, а в сборку добавить уже готовый артефакт (смонтировав `.gir/artifacts`).
+Результат: `portal-components-0.0.2.tgz`. Его `package.json` чистый (нет `file:` и `workspace:`, `@portal/theme` — peer `^2.1.3`).
 
-После правок в клоне библиотеки сборку повторяют и пересобирают образ: `gir up --build` уже
-пересобирает образы, но не библиотеки. Версия артефакта должна меняться или кэш должен
-сбрасываться: проще всего собирать с версией `X.Y.Z-local` (`npm version --no-git-tag-version`,
-`mvn versions:set`) и не править эту версию в коммитах.
+Наблюдения:
+- `pnpm install` переписывает `pnpm-lock.yaml` шире, чем нужно (исчезают суффиксы `supports-color`); откат lock обязателен.
+- Скрипт `prepare` в `packages/components` обращается к корпоративному адресу за бинарником Cypress; дома `pnpm install` проходит.
+- Версия `@portal/theme` закреплена в `minimumReleaseAgeExclude` в `pnpm-workspace.yaml`: при смене версии `theme` правится и там.
 
-## 5. Как образ берёт артефакты из хранилища
+### 4.3. `share-app-vue`
 
-Через дополнительный build-контекст compose (нужен Compose ≥ 2.17, у вас v5) — хранилище не
-копируется в контекст сервиса и не попадает в git. Отдельный файл
-`docker-compose.artifacts.yml`, подключаемый только дома (`compose.files` в
-`.gir/config.yaml` или `gir.yaml`):
+Работаем в копии без `.git`, `node_modules`, `dist`; в репо ничего не меняется (способ A, подробности — spec.md, §7.9):
 
-```yaml
-services:
-  share-app:
-    build:
-      additional_contexts:
-        artifacts: ./.gir/artifacts
-      args:
-        LOCAL_ARTIFACTS: "1"
-  share-api:
-    build:
-      additional_contexts:
-        artifacts: ./.gir/artifacts
-      args:
-        LOCAL_ARTIFACTS: "1"
+```sh
+mkdir -p .gir/experiments/app && cd .gir/experiments/app
+cp "$ROOT/repos/share-app-vue/package.json" "$ROOT/repos/share-app-vue/package-lock.json" .
+MIRROR=$(grep -o '"resolved": "https://[^/]*' package-lock.json | grep -v ':1527' | head -1 | sed 's#.*//##')
+sed -i "s#https://$MIRROR/npm/#https://registry.npmjs.org/#g" package-lock.json
+node -e '
+const fs=require("fs");
+const l=JSON.parse(fs.readFileSync("package-lock.json","utf8"));
+const m={"node_modules/@portal/theme":process.argv[1],"node_modules/@portal/components":process.argv[2]};
+for(const [k,f] of Object.entries(m)){const e=l.packages[k]; e.resolved="file:"+f; delete e.integrity;}
+fs.writeFileSync("package-lock.json",JSON.stringify(l,null,2)+"\n");
+' "$ROOT/.gir/artifacts/npm/portal-theme-2.1.3.tgz" "$ROOT/.gir/artifacts/npm/portal-components-0.0.2.tgz"
+npm install --package-lock-only     # обязательно, иначе npm ci: "Missing ... from lock file"
 ```
 
-Скрипт подмены кладётся в хранилище как `.gir/artifacts/use-local.js` (проверен на пробном
-пакете: `npm install --no-package-lock` ставит локальный тарболл вместо `@portal/*` из реестра):
+Дальше исходники копируются рядом (`tar --exclude=.git --exclude=node_modules --exclude=dist --exclude=package-lock.json`), lock кладётся из копии, выполняются `npm ci` и `npm run build`. Путь `file:` в lock npm пересчитывает относительно каталога lock; копия должна лежать на том же уровне, что использовалась при `--package-lock-only`.
 
-```js
-// Заменяет в package.json зависимости, для которых есть тарболл в /artifacts/npm, на file:-ссылки.
-const fs = require("fs"), cp = require("child_process");
-const dir = "/artifacts/npm";
-const pkg = JSON.parse(fs.readFileSync("package.json"));
-for (const f of fs.readdirSync(dir)) {
-  const name = JSON.parse(cp.execSync(`tar -xzOf ${dir}/${f} package/package.json`)).name;
-  for (const kind of ["dependencies", "devDependencies"]) {
-    if (pkg[kind] && pkg[kind][name]) pkg[kind][name] = `file:${dir}/${f}`;
-  }
-}
-fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
+Проверено: версий в lock изменено 0, добавлено 31 запись (платформенные опциональные пакеты), `npm ci`, `vue-tsc` и `vite build` проходят, `dist` 5.8 МБ.
+
+### 4.4. `share-wrapper` и `share-api`
+
+```sh
+(cd repos/share-wrapper && mvn -B -DskipTests install)     # jar в ~/.m2; deploy не подходит: distributionManagement ведёт на корпоративный адрес
+(cd repos/share-api     && mvn -B -DskipTests package)     # target/share-api-plain.jar
 ```
 
-Фрагмент Dockerfile `share-app` (без `LOCAL_ARTIFACTS` работает как раньше, через реестр):
+Проверено: `share-api` собирается против локального `share-wrapper` из `~/.m2`, `<repositories>` в `pom.xml` нет, `git status` чист (`target/` игнорируется). Предупреждения `sun.misc.Unsafe` исходят от Maven 3.8.7 на JDK 25 и безвредны. Surefire в `share-wrapper` ссылается на `${settings.localRepository}` (javaagent Mockito), поэтому в рецепте `-DskipTests`.
 
-```dockerfile
-FROM node:20 AS build
-ARG LOCAL_ARTIFACTS=0
-WORKDIR /app
-COPY package.json package-lock.json ./
-COPY --from=artifacts . /artifacts/
-RUN if [ "$LOCAL_ARTIFACTS" = 1 ]; then \
-      node /artifacts/use-local.js && npm install --no-package-lock; \
-    else npm ci; fi
+### 4.5. Образ `share-api`
+
+Dockerfile `share-api` копирует готовый `target/share-api-plain.jar`, поэтому `mvn package` нужен до `docker build`. Базовый образ с корпоративного реестра дома недоступен; подмена `FROM` через копию Dockerfile вне репо:
+
+```sh
+mkdir -p .gir/experiments/api
+sed -E 's#^FROM .*#FROM eclipse-temurin:25-jre#' repos/share-api/Dockerfile > .gir/experiments/api/Dockerfile
+docker build -f .gir/experiments/api/Dockerfile -t share-api-home repos/share-api
 ```
 
-Фрагмент для `share-api` (Maven; репозиторий подключается профилем в `settings.xml`, лежащем
-в образе только при `LOCAL_ARTIFACTS=1`):
+Проверено: образ собирается, `groupadd`/`useradd` доступны. Не подставляйте alpine-образы: `HEALTHCHECK` использует `bash`.
 
-```dockerfile
-ARG LOCAL_ARTIFACTS=0
-COPY --from=artifacts maven/ /artifacts/maven/
-RUN if [ "$LOCAL_ARTIFACTS" = 1 ]; then mvn -B -Dmaven.repo.local=/root/.m2/repository \
-      -Dlocal.repo=file:///artifacts/maven -P local-artifacts package; else mvn -B package; fi
-```
+### 4.6. Фронтенд
 
-(профиль `local-artifacts` в `pom.xml`/`settings.xml` добавляет `<repository>` с `${local.repo}`; Maven-часть, в отличие от npm, не проверялась).
+У `share-app-vue` Dockerfile нет (проект новый), поэтому сервис `share-app` в `docker-compose.yml` не собирается и в `gir up` v0.2 не входит. Дома фронтенд проверяется сборкой из п. 4.3 (`dist`) или `npm run dev` в копии.
 
-Известные ограничения, которые нужно проверить на реальных проектах:
-- `COPY --from=artifacts` требует, чтобы каталог существовал: дома хотя бы пустые `npm/` и
-  `maven/`; на работе файл `docker-compose.artifacts.yml` не подключается вовсе.
-- В `package-lock.json` закрытых пакетов стоят `resolved`-адреса корпоративного реестра, поэтому
-  дома `npm ci` не сработает: нужен `npm install --no-package-lock` (версии могут отличаться от
-  lock-файла) либо Verdaccio с `replace-registry-host=always`.
-- Мультимодульный Maven и родительские POM собираются теми же командами, но порядок установки
-  важен.
+## 5. Подмена зависимостей
 
-## 6. План автоматизации (после MVP, v0.2)
+Что именно ссылается на рабочее зеркало (подтверждено файлами):
+- `package-lock.json` в `theme`: 141 запись `resolved`, все на зеркало.
+- `package-lock.json` в `share-app-vue`: 355 записей; 353 на общее зеркало, 2 (`@portal/*`) на пакетный реестр с отдельным портом и путём `/api/packages/portal/npm/`.
+- `pnpm-lock.yaml` в `components` адресов не содержит; блокирует только приватный `@portal/theme`.
+- `.npmrc` и `registry` в репозиториях нет: адреса настроены на машине. `pom.xml`: `<repositories>` нет, адрес только в `distributionManagement`.
+- `Dockerfile` `share-api`: `FROM` с образом корпоративного реестра.
 
-- `gir artifacts build [--repo ...]` — выполняет §4 по описанию в манифесте (поле вида
-  `build: {type: npm|maven, image: ...}` у репозитория-библиотеки) и обновляет `index.yaml`;
-- `gir artifacts list|clean`;
-- генерация `docker-compose.artifacts.yml` из `gir init --compose`, если в манифесте есть
-  библиотеки;
-- порядок сборки по графу зависимостей между репо (сейчас вне рамок MVP);
-- `bundle create --with-artifacts`.
+Решения (подробно — spec.md, §7.5, §7.9, §7.11):
+- **Образы.** Профиль `home` подменяет `FROM` по имени образа без хоста; версия из `toolchain` (`openjdk-*` → `eclipse-temurin:{java}-jre`). Сгенерированный compose-override подключается вторым `-f`, Dockerfile и артефакты передаются как контексты; файлы репозитория не меняются.
+- **npm.** Хосты на публичный реестр, приватные пакеты на `file:` без `integrity`, обязательный `npm install --package-lock-only`.
+- **pnpm-монорепо.** Override на тарболл в `pnpm-workspace.yaml` временно; оба файла (`pnpm-workspace.yaml`, `pnpm-lock.yaml`) возвращаются.
+- **Maven.** Сгенерированный `settings.xml` (спринт 5) вместо правок `pom.xml` и `~/.m2/settings.xml`.
 
-## 7. Что нужно уточнить
+## 6. Версии инструментов
 
-1. Реальные Dockerfile `share-app` и `share-api` (многоступенчатые ли, откуда берут реестр).
-2. Есть ли в `share-app` lock-файл и закреплены ли в нём `resolved`-адреса.
-3. Версии Node и JDK/Maven и есть ли у `share-api` собственный `settings.xml` с зеркалом.
-4. Зависят ли `components` от `them`, а `share-api` — только от `share-wrapper`.
+Версии задаёт `toolchain` в `gir.yaml` как **цель**. Они не описывают текущее состояние машин: `gir doctor` показывает, что мешает перейти на цель (установленный JDK, `FROM` в Dockerfile, `release` в `pom.xml`, `engines`, CI). На момент спринта 0 дома: Node 26.7.0, npm 11.19.0, pnpm 10.22.0, Java 25.0.5.1, Maven 3.8.7, Docker Compose v2.29.7. Подробно — spec.md, §7.4.
+
+## 7. План
+
+- v0.2: `gir artifacts build|list|clean`, `gir deps`, профили, домашние Dockerfile, Maven (ROADMAP-02).
+- Позже: `bundle create --with-artifacts`, граф зависимостей между репо, Verdaccio как запасной механизм, Dockerfile для `share-app-vue`.
+
+## 8. Открытые вопросы
+
+1. Шаг `mvn package` перед сборкой образа `share-api`: часть манифеста сервиса или отдельная команда (спринт 5).
+2. Dockerfile для `share-app-vue`: когда появится, как собирать (`npm run build` + nginx) и откуда брать артефакты.
+3. Удалить `docker-compose.artifacts.yml` из workspace и `examples/share`.
